@@ -21,7 +21,7 @@ func init() {
 //	ingress_guard {
 //		mode site|multi|static
 //		target <target...>            # also: layers <target...>
-//		root_key <id> <base64>        # repeatable
+//		root_key <id> <base64> [<id> <base64>...]  # repeatable
 //		push_listen 127.0.0.1:2020
 //		stale_bootstrap               # ingress tier only
 //		static_directives <seclang>   # static mode
@@ -47,12 +47,16 @@ func parseGlobalOption(d *caddyfile.Dispenser, _ any) (any, error) {
 				return nil, d.ArgErr()
 			}
 			app.Targets = append(app.Targets, args...)
-		case "root_key":
+		case "root_key", "root_keys":
+			// <id> <base64> pairs: one per line, or several on one line (so a single env
+			// placeholder can carry two overlapping roots during rotation).
 			args := d.RemainingArgs()
-			if len(args) != 2 {
+			if len(args) == 0 || len(args)%2 != 0 {
 				return nil, d.ArgErr()
 			}
-			app.RootKeys[args[0]] = args[1]
+			for i := 0; i < len(args); i += 2 {
+				app.RootKeys[args[i]] = args[i+1]
+			}
 		case "push_listen":
 			if !d.NextArg() {
 				return nil, d.ArgErr()

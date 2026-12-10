@@ -127,10 +127,10 @@ func newTransaction(waf coraza.WAF, ctx context.Context, id string) types.Transa
 	return waf.NewTransactionWithID(id)
 }
 
-// txID is the transaction ID: the tx_id_header value if it is well formed, else Caddy's request
-// UUID, else a random ID.
+// txID is the transaction ID: the tx_id_header value if it is well formed (and, in site mode,
+// sent by a trusted proxy), else Caddy's request UUID, else a random ID.
 func (h *Handler) txID(r *http.Request) string {
-	if name := h.app.TxIDHeader; name != "" {
+	if name := h.app.TxIDHeader; name != "" && h.txIDHeaderTrusted(r) {
 		if v := strings.TrimSpace(r.Header.Get(name)); validTxID(v) {
 			return v
 		}
@@ -139,6 +139,19 @@ func (h *Handler) txID(r *http.Request) string {
 		return id
 	}
 	return rand.Text()
+}
+
+// txIDHeaderTrusted reports whether this request's tx_id_header may be used. In site mode the
+// request ID is set by the ingress tier, so it is taken only from a peer in the server's
+// trusted_proxies; anything else (a direct client, PHP's loopback) gets Caddy's own UUID. The
+// ingress tier and static handlers rely on an earlier route replacing the header (see
+// App.TxIDHeader).
+func (h *Handler) txIDHeaderTrusted(r *http.Request) bool {
+	if h.static != nil || h.app.Mode != ModeSite {
+		return true
+	}
+	trusted, _ := caddyhttp.GetVar(r.Context(), caddyhttp.TrustedProxyVarKey).(bool)
+	return trusted
 }
 
 // requestUUID is Caddy's {http.request.uuid} (generated on first use), or "" outside an HTTP
