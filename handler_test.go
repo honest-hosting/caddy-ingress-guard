@@ -58,7 +58,10 @@ func okHandler(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.Stat
 // run serves req through h as Caddy would (replacer and vars in the context).
 func run(t *testing.T, h *Handler, req *http.Request, repl *caddy.Replacer, next http.HandlerFunc) served {
 	t.Helper()
-	vars := map[string]any{}
+	vars, ok := req.Context().Value(caddyhttp.VarsCtxKey).(map[string]any) // preset by a test
+	if !ok {
+		vars = map[string]any{}
+	}
 	ctx := context.WithValue(req.Context(), caddy.ReplacerCtxKey, repl)
 	ctx = context.WithValue(ctx, caddyhttp.VarsCtxKey, vars)
 	req = req.WithContext(ctx)
@@ -187,7 +190,7 @@ func TestTxIDHeader(t *testing.T) {
 	h, logs := testHandler(app, nil)
 
 	repl := caddy.NewReplacer()
-	req := httptest.NewRequest(http.MethodGet, "/__hh_probe_a", nil)
+	req := trustedPeer(httptest.NewRequest(http.MethodGet, "/__hh_probe_a", nil))
 	req.Header.Set("X-Request-ID", "req-0123.abc_D")
 	res := run(t, h, req, repl, okHandler)
 	var he caddyhttp.HandlerError
@@ -202,7 +205,7 @@ func TestTxIDHeader(t *testing.T) {
 	}
 
 	for _, bad := range []string{`a"b`, "with space", strings.Repeat("x", 129)} {
-		req := httptest.NewRequest(http.MethodGet, "/__hh_probe_a", nil)
+		req := trustedPeer(httptest.NewRequest(http.MethodGet, "/__hh_probe_a", nil))
 		req.Header.Set("X-Request-ID", bad)
 		res := run(t, h, req, caddy.NewReplacer(), okHandler)
 		if !errors.As(res.err, &he) || he.ID == "" || he.ID == bad {

@@ -14,18 +14,57 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"runtime/debug"
 	"strings"
 
 	"github.com/caddyserver/caddy/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
+	"golang.org/x/mod/semver"
 
 	"github.com/honest-hosting/caddy-ingress-guard/bundle"
 )
 
-// ModuleVersion is compared against a section's min_module_version. Release builds set it with
-// -ldflags "-X github.com/honest-hosting/caddy-ingress-guard.ModuleVersion=v0.1.0".
-var ModuleVersion = "v0.0.0-spike"
+// ModuleVersion is compared against a section's min_module_version and reported in acks. It is
+// the module's version from the build info (xcaddy --with ...@v0.1.0), unless -ldflags
+// "-X github.com/honest-hosting/caddy-ingress-guard.ModuleVersion=v0.1.0" set it; a local
+// checkout (devel) keeps the default.
+var ModuleVersion = defaultModuleVersion
+
+const (
+	defaultModuleVersion = "v0.0.0-dev"
+	modulePath           = "github.com/honest-hosting/caddy-ingress-guard"
+)
+
+func init() {
+	if ModuleVersion != defaultModuleVersion {
+		return
+	}
+	if v := buildInfoVersion(); v != "" {
+		ModuleVersion = v
+	}
+}
+
+// buildInfoVersion is this module's version as recorded in the binary, or "" if unknown.
+func buildInfoVersion() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	mods := append([]*debug.Module{&bi.Main}, bi.Deps...)
+	for _, m := range mods {
+		if m == nil || m.Path != modulePath {
+			continue
+		}
+		if m.Replace != nil {
+			m = m.Replace
+		}
+		if semver.IsValid(m.Version) {
+			return m.Version
+		}
+	}
+	return ""
+}
 
 // Modes.
 const (
@@ -90,7 +129,9 @@ type App struct {
 	// TxIDHeader names a request header whose value becomes the WAF transaction ID (and the ID
 	// of a block's Caddy error), e.g. X-Request-ID, so WAF events join other logs by request
 	// ID. Set it only where an earlier route replaces any client-sent copy of that header. An
-	// absent or malformed value falls back to Caddy's request UUID ({http.request.uuid}).
+	// absent or malformed value falls back to Caddy's request UUID ({http.request.uuid}). In site
+	// mode the header is used only when the peer is one of the server's trusted_proxies (the
+	// ingress tier sets it, e.g. X-HH-Request-ID).
 	TxIDHeader string `json:"tx_id_header,omitempty"`
 
 	rt     *runtime

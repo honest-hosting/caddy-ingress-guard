@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/netip"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -58,6 +59,7 @@ type snapshot struct {
 	layers  map[string]*layer
 	pending map[string]*layer // waiting for a layer constraint; not active
 	builtAt time.Time
+	trusted []netip.Prefix // the active layer:dc trusted_proxies (trusted.go); set by store
 }
 
 func (s *snapshot) unprotected() bool {
@@ -235,6 +237,9 @@ func (rt *runtime) Submit(raw []byte) submitResult {
 	for _, s := range skipped {
 		rt.metrics.skippedSections.WithLabelValues(s).Inc()
 	}
+	if err := checkTrustedProxies(m.GetTarget(), pl); err != nil {
+		return rt.rejected(start, err)
+	}
 
 	// 8: build and swap, one at a time.
 	rt.buildMu.Lock()
@@ -298,8 +303,9 @@ func (rt *runtime) accepted(start time.Time, s *snapshot) submitResult {
 
 // store swaps the active snapshot, closes the WAFs it replaced (see closeWAF) and updates the
 // gauges. Callers hold buildMu. A refresh or a pending-layer change reuses the active WAFs, so
-// those are not closed.
+// those are not closed. s is not yet published, so its trusted proxies are set here.
 func (rt *runtime) store(s *snapshot) {
+	s.trusted = trustedFrom(s.layers)
 	if prev := rt.active.Swap(s); prev != nil {
 		if prev.waf != nil && prev.waf != s.waf {
 			closeWAF(prev.waf)
